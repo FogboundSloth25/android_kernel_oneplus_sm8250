@@ -1,0 +1,71 @@
+name: Validity KVM • OnePlus 8T
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kebab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      ARCH: arm64
+      LLVM: "1"
+      LLVM_IAS: "1"
+      CROSS_COMPILE: aarch64-linux-gnu-
+      CROSS_COMPILE_ARM32: arm-linux-gnueabi-
+      LOCALVERSION: ""
+      KBUILD_BUILD_USER: Validity
+      KBUILD_BUILD_HOST: kebab
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Install LLVM and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 llvm-19 lld-19 bc bison flex libssl-dev libelf-dev libncurses-dev rsync liblz4-tool python3 unzip cpio kmod binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          git -C KernelSU-Next fetch --tags --force
+          if [[ $(git -C KernelSU-Next rev-parse --is-shallow-repository) == true ]]; then
+            git -C KernelSU-Next fetch --unshallow
+          fi
+          git -C KernelSU-Next rev-parse HEAD
+      - name: Extract matching crDroid 13.1 boot image
+        run: bash .github/validity/base.sh
+      - name: Configure and compile
+        shell: bash
+        run: |
+          set -euo pipefail
+          clang --version
+          make O=out vendor/kona-perf_defconfig
+          make O=out vendor/oplus.config
+          for flag in VIRTUALIZATION KVM KVM_ARM_HOST ARM64_VHE KSU KSU_MANUAL_HOOK; do
+            grep -Fx "CONFIG_$flag=y" out/.config || { echo "::error::$flag missing"; exit 1; }
+          done
+          if grep -Eq '^CONFIG_KSU_(KPROBES|SYSCALL_TABLE)_HOOK=y' out/.config; then exit 1; fi
+          make -j"$(nproc)" O=out headers_install
+          make -j"$(nproc)" O=out security/selinux/
+          make -j"$(nproc)" O=out drivers/kernelsu/
+          make -j"$(nproc)" O=out Image
+          test -s out/arch/arm64/boot/Image
+          grep -F -- '-Validity_KVM' out/include/config/kernel.release
+          test -s out/arch/arm64/kvm/built-in.a
+          test -s out/drivers/kernelsu/built-in.a
+      - name: Repack Android boot v2 and verify
+        run: |
+          mkdir dist
+          python3 .github/validity/repack.py base/boot.img out/arch/arm64/boot/Image dist/boot.img
+          python3 base/avbtool.py add_hash_footer --image dist/boot.img --partition_name boot --partition_size 100663296 --algorithm NONE --hash_algorithm sha256
+          python3 base/avbtool.py verify_image --image dist/boot.img
+          cp out/.config dist/kernel.config
+          cp out/include/config/kernel.release dist/
+          cd dist
+          sha256sum boot.img | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Validity_KVM-kebab-crDroid13.1
+          path: dist/
+          if-no-files-found: error
