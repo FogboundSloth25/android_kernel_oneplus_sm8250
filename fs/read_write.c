@@ -587,13 +587,15 @@ ssize_t ksys_read(unsigned int fd, char __user *buf, size_t count)
 }
 
 #ifdef CONFIG_KSU_MANUAL_HOOK
-extern void ksu_handle_sys_read(unsigned int);
+extern bool ksu_init_rc_hook __read_mostly;
+extern int ksu_handle_sys_read(unsigned int, char __user **, size_t *);
 #endif
 
 SYSCALL_DEFINE3(read, unsigned int, fd, char __user *, buf, size_t, count)
 {
 #ifdef CONFIG_KSU_MANUAL_HOOK
-	ksu_handle_sys_read(fd);
+	if (unlikely(ksu_init_rc_hook))
+		ksu_handle_sys_read(fd, &buf, &count);
 #endif
 	return ksys_read(fd, buf, count);
 }

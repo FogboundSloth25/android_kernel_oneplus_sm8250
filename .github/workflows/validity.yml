@@ -1,4 +1,4 @@
-name: Validity KVM • OnePlus 8T
+name: Validity KVM + BakaSU • OnePlus 8T
 on:
   workflow_dispatch:
 
@@ -28,11 +28,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang-19 llvm-19 lld-19 bc bison flex libssl-dev libelf-dev libncurses-dev rsync liblz4-tool python3 unzip cpio kmod binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
           echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
-          git -C KernelSU-Next fetch --tags --force
-          if [[ $(git -C KernelSU-Next rev-parse --is-shallow-repository) == true ]]; then
-            git -C KernelSU-Next fetch --unshallow
+          git -C BakaSU fetch --tags --force
+          if [[ $(git -C BakaSU rev-parse --is-shallow-repository) == true ]]; then
+            git -C BakaSU fetch --unshallow
           fi
-          git -C KernelSU-Next rev-parse HEAD
+          test "$(git -C BakaSU rev-parse HEAD)" = 5a0e8dd6cbfe62690d8060a3c3e98d35fe686eac
       - name: Extract matching crDroid 13.1 boot image
         run: bash .github/validity/base.sh
       - name: Configure and compile
@@ -42,12 +42,12 @@ jobs:
           clang --version
           make O=out vendor/kona-perf_defconfig
           make O=out vendor/oplus.config
-          for flag in VIRTUALIZATION KVM KVM_ARM_HOST ARM64_VHE KSU KSU_MANUAL_HOOK; do
+          for flag in KALLSYMS_ALL VIRTUALIZATION KVM KVM_ARM_HOST ARM64_VHE KSU KSU_MANUAL_HOOK KSU_MANUAL_HOOK_AUTO_SETUID_HOOK; do
             grep -Fx "CONFIG_$flag=y" out/.config || { echo "::error::$flag missing"; exit 1; }
           done
-          if grep -Eq '^CONFIG_KSU_(KPROBES|SYSCALL_TABLE)_HOOK=y' out/.config; then exit 1; fi
+          if grep -Eq '^CONFIG_KSU_(TRACEPOINT_HOOK|SUSFS|MANUAL_HOOK_AUTO_INITRC_HOOK|MANUAL_HOOK_AUTO_INPUT_HOOK|MULTI_MANAGER_SUPPORT)=y' out/.config; then exit 1; fi
           make -j"$(nproc)" O=out headers_install
-          make -j"$(nproc)" O=out security/selinux/
+          make -j"$(nproc)" O=out init/ security/selinux/
           make -j"$(nproc)" O=out drivers/kernelsu/
           make -j"$(nproc)" O=out Image
           test -s out/arch/arm64/boot/Image
@@ -63,9 +63,12 @@ jobs:
           cp out/.config dist/kernel.config
           cp out/include/config/kernel.release dist/
           cd dist
-          sha256sum boot.img | tee SHA256SUMS
+          apk=BakaSU_v1.0.0_35341-arm64-v8a-release.apk
+          curl -fsSL --retry 3 "https://github.com/Baka-SU/BakaSU/releases/download/v1.0.0/$apk" -o "$apk"
+          echo "5c6bcda2f965bdefbdbb80ed4e9ebe0999c8619985beef4aee1c37bc4932a8da  $apk" | sha256sum -c -
+          sha256sum boot.img "$apk" | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: Validity_KVM-kebab-crDroid13.1
+          name: Validity_KVM-BakaSU-v1.0.0-kebab-crDroid13.1
           path: dist/
           if-no-files-found: error
