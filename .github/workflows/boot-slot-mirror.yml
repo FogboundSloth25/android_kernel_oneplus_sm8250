@@ -1,0 +1,53 @@
+name: Boot Slot Mirror APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Boot Slot Mirror
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch 17.0
+        uses: actions/checkout@v4
+        with:
+          ref: 17.0
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build signed APK
+        working-directory: tools/BootSlotMirror
+        run: gradle --no-daemon :app:assembleRelease
+
+      - name: Prepare workflow artifact
+        run: |
+          set -euo pipefail
+          mkdir -p dist/boot-slot-mirror
+          cp tools/BootSlotMirror/app/build/outputs/apk/release/app-release.apk \
+            "dist/boot-slot-mirror/BootSlotMirror-${GITHUB_SHA::12}.apk"
+          sha256sum dist/boot-slot-mirror/*.apk | tee dist/boot-slot-mirror/SHA256SUMS
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BootSlotMirror-${{ github.sha }}
+          path: dist/boot-slot-mirror
+          if-no-files-found: error
