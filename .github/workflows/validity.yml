@@ -1,9 +1,10 @@
-name: Validity KVM + BakaSU • OnePlus 8T
+name: Validity stable power + BakaSU nightly - OnePlus 8T
+
 on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   kebab:
@@ -18,23 +19,37 @@ jobs:
       LOCALVERSION: ""
       KBUILD_BUILD_USER: Validity
       KBUILD_BUILD_HOST: kebab
+      BAKASU_KERNEL_COMMIT: 4ccbfff022d30158990098e915066f10dc273534
+      NOMOUNT_VERSION: v2.4.0
+      NOMOUNT_ASSET: NoMount-v2.4.0-release-875.zip
+      NOMOUNT_SHA256: 4cdba64f9ae475de7b9cae0a698f22f8637cc70a8d47526c298a215da40ad8ce
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: true
           persist-credentials: false
+
       - name: Install LLVM and build dependencies
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y clang-19 llvm-19 lld-19 bc bison flex libssl-dev libelf-dev libncurses-dev rsync liblz4-tool python3 unzip cpio kmod binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
+          sudo apt-get install -y clang-19 llvm-19 lld-19 bc bison flex libssl-dev libelf-dev libncurses-dev rsync liblz4-tool python3 unzip cpio kmod binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gh
           echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
           git -C BakaSU fetch --tags --force
           if [[ $(git -C BakaSU rev-parse --is-shallow-repository) == true ]]; then
             git -C BakaSU fetch --unshallow
           fi
-          test "$(git -C BakaSU rev-parse HEAD)" = 5a0e8dd6cbfe62690d8060a3c3e98d35fe686eac
-      - name: Extract matching crDroid 13.1 boot image
+          test "$(git -C BakaSU rev-parse HEAD)" = "$BAKASU_KERNEL_COMMIT"
+          run_id="$(gh api 'repos/Baka-SU/BakaSU/actions/workflows/build-manager.yml/runs?branch=main&event=push&status=success&per_page=20' --jq '.workflow_runs[] | select(.head_sha == env.BAKASU_KERNEL_COMMIT) | .id' | head -n 1)"
+          test -n "$run_id"
+          echo "BAKASU_RUN_ID=$run_id" >> "$GITHUB_ENV"
+
+      - name: Extract matching crDroid boot image
         run: bash .github/validity/base.sh
+
       - name: Configure and compile
         shell: bash
         run: |
@@ -42,33 +57,84 @@ jobs:
           clang --version
           make O=out vendor/kona-perf_defconfig
           make O=out vendor/oplus.config
-          for flag in KALLSYMS_ALL VIRTUALIZATION KVM KVM_ARM_HOST ARM64_VHE KSU KSU_MANUAL_HOOK KSU_MANUAL_HOOK_AUTO_SETUID_HOOK; do
+          for flag in KALLSYMS_ALL KSU KSU_MANUAL_HOOK KSU_MANUAL_HOOK_AUTO_SETUID_HOOK NOMOUNT WQ_POWER_EFFICIENT_DEFAULT; do
             grep -Fx "CONFIG_$flag=y" out/.config || { echo "::error::$flag missing"; exit 1; }
+          done
+          for flag in VIRTUALIZATION KVM KVM_ARM_HOST ARM64_VHE; do
+            if grep -Eq "^CONFIG_$flag=y" out/.config; then
+              echo "::error::$flag must be disabled"; exit 1
+            fi
           done
           if grep -Eq '^CONFIG_KSU_(TRACEPOINT_HOOK|SUSFS|MANUAL_HOOK_AUTO_INITRC_HOOK|MANUAL_HOOK_AUTO_INPUT_HOOK|MULTI_MANAGER_SUPPORT)=y' out/.config; then exit 1; fi
           make -j"$(nproc)" O=out headers_install
-          make -j"$(nproc)" O=out init/ security/selinux/
+          make -j"$(nproc)" O=out init/ security/selinux/ fs/nomount/
           make -j"$(nproc)" O=out drivers/kernelsu/
           make -j"$(nproc)" O=out Image
           test -s out/arch/arm64/boot/Image
-          grep -F -- '-Validity_KVM' out/include/config/kernel.release
-          test -s out/arch/arm64/kvm/built-in.a
+          grep -F -- '-Validity' out/include/config/kernel.release
+          test -s out/fs/nomount/built-in.a
           test -s out/drivers/kernelsu/built-in.a
+
       - name: Repack Android boot v2 and verify
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir dist
+          set -euo pipefail
+          mkdir -p dist/bakasu
           python3 .github/validity/repack.py base/boot.img out/arch/arm64/boot/Image dist/boot.img
           python3 base/avbtool.py add_hash_footer --image dist/boot.img --partition_name boot --partition_size 100663296 --algorithm NONE --hash_algorithm sha256
           python3 base/avbtool.py verify_image --image dist/boot.img
           cp out/.config dist/kernel.config
           cp out/include/config/kernel.release dist/
-          cd dist
-          apk=BakaSU_v1.0.0_35341-arm64-v8a-release.apk
-          curl -fsSL --retry 3 "https://github.com/Baka-SU/BakaSU/releases/download/v1.0.0/$apk" -o "$apk"
-          echo "5c6bcda2f965bdefbdbb80ed4e9ebe0999c8619985beef4aee1c37bc4932a8da  $apk" | sha256sum -c -
-          sha256sum boot.img "$apk" | tee SHA256SUMS
+
+          if ! gh run download "$BAKASU_RUN_ID" --repo Baka-SU/BakaSU --name Manager-release --dir dist/bakasu; then
+            curl -fsSL --retry 3 "https://nightly.link/Baka-SU/BakaSU/actions/runs/$BAKASU_RUN_ID/Manager-release.zip" -o /tmp/bakasu-manager.zip
+            unzip -q /tmp/bakasu-manager.zip -d dist/bakasu
+          fi
+          mapfile -t manager_apks < <(find dist/bakasu -type f -name '*.apk' -print)
+          test "${#manager_apks[@]}" -eq 1
+          manager_apk="BakaSU-nightly-${BAKASU_KERNEL_COMMIT:0:12}.apk"
+          cp "${manager_apks[0]}" "dist/$manager_apk"
+
+          curl -fsSL --retry 3 "https://github.com/maxsteeel/nomount/releases/download/$NOMOUNT_VERSION/$NOMOUNT_ASSET" -o "dist/$NOMOUNT_ASSET"
+          echo "$NOMOUNT_SHA256  dist/$NOMOUNT_ASSET" | sha256sum -c -
+
+          cat > dist/CHANGELOG.md <<EOF
+          # Validity nightly for OnePlus 8T (kebab)
+
+          - Removed KVM, ARM64 VHE, and kernel virtualization support.
+          - Updated BakaSU kernel integration to commit \\`$BAKASU_KERNEL_COMMIT\\` and bundled the matching successful nightly manager build.
+          - Integrated NoMount \\`$NOMOUNT_VERSION\\` in-kernel for Linux 4.19 and included its userspace metamodule ZIP.
+          - Enabled power-efficient workqueues by default.
+          - Kept BakaSU Linux 4.19 manual hooks and the existing crDroid boot ramdisk/DTB.
+          - Verified Android boot v2 repacking, AVB footer, and SHA-256 checksums.
+          EOF
+          rm -rf dist/bakasu
+          (cd dist && sha256sum boot.img "$manager_apk" "$NOMOUNT_ASSET" | tee SHA256SUMS)
+
+      - name: Publish prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="nightly-${GITHUB_RUN_ID}"
+          gh release create "$tag" \
+            dist/boot.img \
+            dist/CHANGELOG.md \
+            dist/SHA256SUMS \
+            dist/kernel.config \
+            dist/kernel.release \
+            dist/BakaSU-nightly-${BAKASU_KERNEL_COMMIT:0:12}.apk \
+            "dist/$NOMOUNT_ASSET" \
+            --repo "$GITHUB_REPOSITORY" \
+            --prerelease \
+            --title "Validity nightly $GITHUB_RUN_NUMBER - BakaSU + NoMount" \
+            --notes-file dist/CHANGELOG.md
+
       - uses: actions/upload-artifact@v4
         with:
-          name: Validity_KVM-BakaSU-v1.0.0-kebab-crDroid13.1
+          name: Validity-nightly-BakaSU-NoMount-kebab
           path: dist/
           if-no-files-found: error
