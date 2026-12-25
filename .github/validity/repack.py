@@ -30,8 +30,8 @@ def parts(data):
     return result
 
 def repack(base, kernel):
-    if kernel[56:60] != b'ARM\x64' or b'-Validity_KVM' not in kernel:
-        raise ValueError('Expected a raw Validity_KVM ARM64 Image')
+    if kernel[56:60] != b'ARM\x64' or b'-Validity' not in kernel:
+        raise ValueError('Expected a raw Validity ARM64 Image')
     sections = parts(base)
     sections[0] = kernel
     out = bytearray(base[:PAGE])

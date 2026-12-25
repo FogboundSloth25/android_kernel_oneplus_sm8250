@@ -104,8 +104,8 @@ jobs:
           # Validity nightly for OnePlus 8T (kebab)
 
           - Removed KVM, ARM64 VHE, and kernel virtualization support.
-          - Updated BakaSU kernel integration to commit \\`$BAKASU_KERNEL_COMMIT\\` and bundled the matching successful nightly manager build.
-          - Integrated NoMount \\`$NOMOUNT_VERSION\\` in-kernel for Linux 4.19 and included its userspace metamodule ZIP.
+          - Updated BakaSU kernel integration to commit $BAKASU_KERNEL_COMMIT and bundled the matching successful nightly manager build.
+          - Integrated NoMount $NOMOUNT_VERSION in-kernel for Linux 4.19 and included its userspace metamodule ZIP.
           - Enabled power-efficient workqueues by default.
           - Kept BakaSU Linux 4.19 manual hooks and the existing crDroid boot ramdisk/DTB.
           - Verified Android boot v2 repacking, AVB footer, and SHA-256 checksums.
