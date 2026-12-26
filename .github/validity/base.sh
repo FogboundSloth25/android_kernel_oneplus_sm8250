@@ -17,23 +17,46 @@ if [[ -f boot.img && -f boot.sha256 ]] && check_boot; then
 else
   echo "Fetching $rom (1.45 GB) in parallel, with resume"
   path="project/crdroid/kebab/13.x/$rom"
-  urls=("https://downloads.sourceforge.net/$path")
-  for mirror in netix pilotfiber phoenixnap; do
-    urls+=("https://$mirror.dl.sourceforge.net/$path")
-  done
-  if ! timeout 480 aria2c --no-conf --file-allocation=none --continue=true \
-      --auto-file-renaming=false --allow-overwrite=true --max-tries=4 --retry-wait=2 \
-      --connect-timeout=8 --timeout=20 --lowest-speed-limit=128K \
-      --split=8 --max-connection-per-server=2 --min-split-size=8M \
-      --summary-interval=10 --console-log-level=notice \
-      --checksum="sha-256=$digest" --out=rom.zip "${urls[@]}"; then
-    echo "::warning::Parallel download failed; trying the official SourceForge redirect"
-    url="https://sourceforge.net/projects/crdroid/files/kebab/13.x/$rom/download"
-    curl -fL --connect-timeout 10 --max-time 240 --speed-limit 262144 --speed-time 20 \
-      --progress-bar -o rom.zip "$url"
+  # SourceForge can redirect every mirror to master. Avoid flooding it.
+  urls=("https://downloads.sourceforge.net/$path"
+        "https://netix.dl.sourceforge.net/$path"
+        "https://pilotfiber.dl.sourceforge.net/$path")
+  verified_rom() {
+    [[ -s rom.zip ]] && [[ $(stat -c %s rom.zip) == 1453507798 ]] &&
+      echo "$digest  rom.zip" | sha256sum -c -
+  }
+  if command -v aria2c >/dev/null; then
+    timeout 600 aria2c --no-conf --file-allocation=none --continue=true \
+      --auto-file-renaming=false --allow-overwrite=true --max-tries=5 --retry-wait=15 \
+      --connect-timeout=12 --timeout=45 --split=3 --max-connection-per-server=1 \
+      --min-split-size=8M --summary-interval=10 --console-log-level=notice \
+      --checksum="sha-256=$digest" --out=rom.zip "${urls[@]}" ||
+      echo "::warning::Segmented transfer interrupted, checking downloaded data"
   fi
-  test "$(stat -c %s rom.zip)" = 1453507798
-  echo "$digest  rom.zip" | sha256sum -c -
+  if ! verified_rom; then
+    # Segmented downloads may contain holes. Never append curl data to them.
+    rm -f rom.zip rom.zip.aria2
+    urls=("https://sourceforge.net/projects/crdroid/files/kebab/13.x/$rom/download"
+          "https://downloads.sourceforge.net/$path" "https://master.dl.sourceforge.net/$path")
+    deadline=$((SECONDS + 360))
+    delay=10
+    for url in "${urls[@]}"; do
+      echo "Retrying via ${url%%/project*} in ${delay}s"
+      sleep "$delay"
+      delay=$((delay * 2))
+      left=$((deadline - SECONDS))
+      if (( left <= 0 )); then break; fi
+      rc=0
+      curl -fL --connect-timeout 12 --max-time "$left" --speed-limit 1 --speed-time 45 \
+        --continue-at - --progress-bar -o rom.zip "$url" || rc=$?
+      if verified_rom; then break; fi
+      echo "::warning::OTA incomplete (curl $rc), trying next source"
+      if (( rc == 0 || rc == 33 )) || [[ -f rom.zip && $(stat -c %s rom.zip) -ge 1453507798 ]]; then
+        rm -f rom.zip
+      fi
+    done
+    verified_rom || { echo "::error::Could not obtain the exact crDroid 13.2 OTA from SourceForge"; exit 1; }
+  fi
   echo "OTA verified. Extracting boot partition"
   fetch https://github.com/ssut/payload-dumper-go/releases/download/2.1.0/payload-dumper-go_2.1.0_linux_amd64.tar.gz dumper.tgz
   echo "bbbb53a71955c69272afdef7bc7e83a1bb1770f453d0c21dcaf61a3ba0463c11  dumper.tgz" | sha256sum -c -
