@@ -106,4 +106,5 @@ if ! write_verify stage.img "$want"; then
 fi
 echo "Запись проверена • $bytes байт"
 
+echo VALIDITY_WRITTEN
 echo VALIDITY_OK

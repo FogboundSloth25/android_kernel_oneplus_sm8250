@@ -109,7 +109,7 @@ public final class MainActivity extends Activity {
     private void render(){
         String old=log==null?"":log.getText().toString();
         body.removeAllViews();
-        TextView brand=text(body,"VALIDITY    /    ONEPLUS 8T    •    2.1",12,VIOLET,0);
+        TextView brand=text(body,"VALIDITY    /    ONEPLUS 8T    •    2.2",12,VIOLET,0);
         brand.setLetterSpacing(0.13f);
         text(body,"Slot Switcher",28,INK,4);
         if(!current.isEmpty()){
@@ -202,7 +202,7 @@ public final class MainActivity extends Activity {
     private interface Job { void run() throws Exception; }
     private void work(String title,Job job){
         if(!BUSY.compareAndSet(false,true)){append("Операция уже выполняется");return;}
-        running=true; outcome="";status.setVisibility(View.VISIBLE);progress.setVisibility(View.VISIBLE);
+        running=true; verifiedWrite=false; outcome="";status.setVisibility(View.VISIBLE);progress.setVisibility(View.VISIBLE);
         status.setText(title); status.setTextColor(VIOLET); log.setText(title);
         scroll.scrollTo(0,0);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -225,6 +225,7 @@ public final class MainActivity extends Activity {
                     if(!log.getText().toString().endsWith(result))append(result);
                 }else {
                     status.setText("✓  "+(outcome.isEmpty()?"Готово":outcome));status.setTextColor(MINT);
+                    if(verifiedWrite){pendingPrompt=true;showIfReady();}
                 }
             });
         });
@@ -241,6 +242,7 @@ public final class MainActivity extends Activity {
         String slot="",last=""; boolean completed=false;
         try(BufferedReader r=new BufferedReader(new InputStreamReader(p.getInputStream()))){
             for(String l;(l=r.readLine())!=null;){
+                if(l.equals("VALIDITY_WRITTEN")){verifiedWrite=true;continue;}
                 if(l.equals("VALIDITY_OK")){completed=true;continue;}
                 if(l.matches("SLOT=[ab]"))slot=l.substring(5);
                 if(l.matches("NEXT=[ab]"))next=l.substring(5);
@@ -333,5 +335,118 @@ public final class MainActivity extends Activity {
             }
         });
     }
+    private boolean verifiedWrite, foreground, pendingPrompt;
+    private RebootDialog prompt;
+
+    @Override protected void onResume(){
+        super.onResume();
+        foreground=true;
+        showIfReady();
+    }
+    @Override protected void onPause(){
+        foreground=false;
+        if(prompt!=null)prompt.cancelHold();
+        super.onPause();
+    }
+    @Override protected void onDestroy(){
+        if(prompt!=null)prompt.dismiss();
+        super.onDestroy();
+    }
+    private void showIfReady(){
+        if(!pendingPrompt || !foreground || isFinishing() || isDestroyed() || running)return;
+        pendingPrompt=false;
+        prompt=new RebootDialog();
+        prompt.show();
+    }
+
+    private final class RebootDialog extends Dialog implements Runnable {
+        private final Button reboot;
+        private final ProgressBar bar;
+        private final RebootHold hold=new RebootHold();
+
+        RebootDialog(){
+            super(MainActivity.this);
+            requestWindowFeature(Window.FEATURE_NO_TITLE);
+            LinearLayout sheet=box(false);
+            sheet.setPadding(dp(22),dp(22),dp(22),dp(16));
+            sheet.setBackground(shape(PANEL,24));
+            text(sheet,"✓  Запись проверена  ·  "+part+"_"+dest,14,MINT,0);
+            text(sheet,"Хотите перезагрузиться?",22,INK,10);
+            text(sheet,"Удерживайте кнопку 3 секунды. Отпустите раньше, чтобы отменить.",15,MUTED,8);
+            bar=new ProgressBar(MainActivity.this,null,android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(RebootHold.DURATION);
+            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(VIOLET));
+            add(sheet,bar,12);
+            reboot=btn(sheet,"Перезагрузиться",VIOLET,()->{});
+            reboot.setOnClickListener(null);
+            reboot.setOnTouchListener((v,e)->{
+                int action=e.getActionMasked();
+                boolean inside=e.getX()>=0 && e.getX()<v.getWidth() && e.getY()>=0 && e.getY()<v.getHeight();
+                if(e.getPointerCount()!=1 || !inside ||
+                        (e.getFlags() & (MotionEvent.FLAG_WINDOW_IS_OBSCURED|MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED))!=0){
+                    cancelHold();
+                }else if(action==MotionEvent.ACTION_DOWN){
+                    cancelHold();
+                    hold.start(SystemClock.uptimeMillis());
+                    v.setPressed(true);
+                    v.postOnAnimation(this);
+                }else if(action!=MotionEvent.ACTION_MOVE){
+                    cancelHold();
+                }
+                return true;
+            });
+            btn(sheet,"Потом",0,this::dismiss);
+            ScrollView container=new ScrollView(MainActivity.this);
+            container.addView(sheet);
+            setContentView(container);
+            getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        }
+        @Override public void onStart(){
+            super.onStart();
+            getWindow().setLayout(Math.min(dp(420),getResources().getDisplayMetrics().widthPixels-dp(36)),
+                WindowManager.LayoutParams.WRAP_CONTENT);
+        }
+        void cancelHold(){
+            hold.cancel();
+            reboot.removeCallbacks(this);
+            reboot.setPressed(false);
+            reboot.setText("Перезагрузиться");
+            bar.setProgress(0);
+        }
+        @Override public void onWindowFocusChanged(boolean focus){
+            super.onWindowFocusChanged(focus);
+            if(!focus)cancelHold();
+        }
+        @Override public void dismiss(){
+            cancelHold();
+            if(prompt==this)prompt=null;
+            super.dismiss();
+        }
+        @Override public void run(){
+            if(!foreground || !isShowing() || !reboot.hasWindowFocus() || !reboot.isPressed()
+                    || running || BUSY.get() || isFinishing() || isDestroyed()){
+                cancelHold();return;
+            }
+            int elapsed=hold.elapsed(SystemClock.uptimeMillis());
+            if(elapsed<0)return;
+            bar.setProgress(elapsed);
+            if(elapsed<RebootHold.DURATION){
+                reboot.setText("Перезагрузиться  ·  "+(3-elapsed/1000)+" с");
+                reboot.postDelayed(this,Math.min(50,RebootHold.DURATION-elapsed));
+                return;
+            }
+            dismiss();
+            work("Перезагрузка…",()->{
+                java.lang.Process p=new ProcessBuilder("su","-c","/system/bin/reboot")
+                    .redirectErrorStream(true).start();
+                try(BufferedReader r=new BufferedReader(new InputStreamReader(p.getInputStream()))){
+                    for(String line;(line=r.readLine())!=null;)report(line);
+                }
+                if(p.waitFor()!=0)throw new IOException("Не удалось перезагрузить устройство. Проверьте root.");
+                outcome="Запрошена перезагрузка";
+            });
+        }
+    }
+
     @Override public void onBackPressed(){if(!running)super.onBackPressed();}
 }

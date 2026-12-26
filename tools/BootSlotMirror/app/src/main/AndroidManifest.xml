@@ -4,7 +4,7 @@
     <application
         android:icon="@drawable/ic_launcher"
         android:allowBackup="false"
-        android:label="Slot Switcher 2.1"
+        android:label="Slot Switcher 2.2"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
         <activity
