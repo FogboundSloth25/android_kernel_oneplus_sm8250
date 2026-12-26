@@ -35,7 +35,7 @@ jobs:
       LOCALVERSION: ""
       KBUILD_BUILD_USER: Validity
       KBUILD_BUILD_HOST: kebab
-      BAKASU_KERNEL_COMMIT: 55001b4b0688c418e10e014e5dd714a3ea6749d2
+      BAKASU_KERNEL_COMMIT: 591cb52819a0c2fb5f4e3d1cf239eba5a201a842
       NOMOUNT_VERSION: v2.4.0
     steps:
       - uses: actions/checkout@v4
