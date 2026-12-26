@@ -3,9 +3,9 @@ set -euo pipefail
 mkdir -p base
 cd base
 fetch() { curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 -o "$2" "$1"; }
-rom=crDroidAndroid-17.0-20261126-kebab-v13.1.zip
+rom=crDroidAndroid-17.0-20261223-kebab-v13.2.zip
 for url in "https://downloads.sourceforge.net/project/crdroid/kebab/13.x/$rom" "https://sourceforge.net/projects/crdroid/files/kebab/13.x/$rom/download"; do
-  if fetch "$url" rom.zip && echo "150b71a6843ee1a32b497f3b31ba910130b276b5b85d626047b47f6ed5887afc  rom.zip" | sha256sum -c -; then
+  if fetch "$url" rom.zip && test "$(stat -c %s rom.zip)" = 1453507798 && echo "8c7245f078c84a2a52df53fbd69c998d4baef8c651dc2f1d3f78c016601140f6  rom.zip" | sha256sum -c -; then
     mv rom.zip verified.zip
     break
   fi
