@@ -1,13 +1,15 @@
-name: Validity stable power + BakaSU nightly - OnePlus 8T
+name: Validity Kernel + Slot Switcher • OnePlus 8T
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   kebab:
+    name: Kernel • boot.img + AnyKernel.zip
+    if: github.ref == 'refs/heads/17.0'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
@@ -24,6 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           submodules: true
           persist-credentials: false
 
@@ -101,34 +104,148 @@ jobs:
           unzip -p dist/AnyKernel.zip Image | cmp - out/arch/arm64/boot/Image
           unzip -p dist/AnyKernel.zip anykernel.sh | cmp - .github/validity/anykernel.sh
 
-      - name: Publish release
+      - name: Prepare kernel changelog
+        run: |
+          set -euo pipefail
+          cat > dist/kernel.md <<EOF
+          ## Validity $(cat out/include/config/kernel.release) • OnePlus 8T
+          - База boot.img — crDroid 13.2 от 23.12.2026, Android 17.
+          - BakaSU $BAKASU_KERNEL_COMMIT и встроенный NoMount $NOMOUNT_VERSION.
+          - AnyKernel.zip содержит то же ядро и сохраняет установленный ramdisk.
+          - Для установки ядра выберите один формат.
+          EOF
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: validity-kernel
+          overwrite: true
+          if-no-files-found: error
+          path: |
+            dist/boot.img
+            dist/AnyKernel.zip
+            dist/kernel.md
+
+  flasher:
+    name: APK • Slot Switcher Flasher
+    if: github.ref == 'refs/heads/17.0'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch 17.0
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build and verify signed APK
+        working-directory: tools/BootSlotMirror
+        env:
+          SIGNING_KEY: ${{ secrets.FLASHER_KEYSTORE_BASE64 }}
+          FLASHER_STORE_PASSWORD: ${{ secrets.FLASHER_STORE_PASSWORD }}
+          FLASHER_KEY_ALIAS: ${{ secrets.FLASHER_KEY_ALIAS }}
+          FLASHER_KEY_PASSWORD: ${{ secrets.FLASHER_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$SIGNING_KEY" ]]; then
+            umask 077
+            export FLASHER_KEYSTORE="$RUNNER_TEMP/flasher.jks"
+            trap 'rm -f "$FLASHER_KEYSTORE"' EXIT
+            printf '%s' "$SIGNING_KEY" | base64 --decode > "$FLASHER_KEYSTORE"
+            echo "SIGN_TYPE=Настроенный ключ релиза" >> "$GITHUB_ENV"
+          else
+            echo "SIGN_TYPE=Временный debug-ключ CI. Для обновления может понадобиться удаление приложения вместе с резервными копиями." >> "$GITHUB_ENV"
+          fi
+          unset SIGNING_KEY
+          gradle --no-daemon :app:assembleRelease
+          apk="$GITHUB_WORKSPACE/SlotSwitcher-Flasher.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
+
+      - name: Prepare app changelog
+        run: |
+          set -euo pipefail
+          cat > app.md <<EOF
+          ## Изменения в Slot Switcher 2.0
+          - Flasher для OnePlus 8T (kebab), Android 17. Требуется root.
+          - Образы boot, recovery и dtbo для слотов A и B. Без ZIP и sparse.
+          - Проверка заголовка, резервная копия и обратное чтение с SHA-256.
+          - Выбор следующего слота через bootctl и перенос boot после OTA.
+          - Обновлённый интерфейс и журнал операций.
+
+          Хранится одна копия на раздел и слот в данных приложения. Удаление приложения удалит копии.
+          Проверяйте совместимость с прошивкой. Запись разделов может нарушить загрузку.
+
+          Подпись • $SIGN_TYPE
+          EOF
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: validity-flasher
+          overwrite: true
+          if-no-files-found: error
+          path: |
+            SlotSwitcher-Flasher.apk
+            app.md
+
+  release:
+    name: Publish combined GitHub Release
+    needs: [kebab, flasher]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: validity-kernel
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: validity-flasher
+          path: dist
+      - name: Verify files and publish release
         shell: bash
+        working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cat > "$RUNNER_TEMP/notes.md" <<EOF
-          ## Changelog
-
-          Validity $(cat out/include/config/kernel.release) for OnePlus 8T (kebab)
-          - Boot image based on crDroid 13.2 (2026-12-23), Android 17.
-          - BakaSU $BAKASU_KERNEL_COMMIT and built-in NoMount $NOMOUNT_VERSION.
-          - AnyKernel3 ZIP uses the same kernel and preserves the installed ramdisk.
-          - Choose one installation format.
-
-          SHA-256
-          $(cd dist && sha256sum boot.img AnyKernel.zip | sed 's/^/    /')
-          EOF
+          assets=(boot.img AnyKernel.zip SlotSwitcher-Flasher.apk)
+          for file in "${assets[@]}" kernel.md app.md; do
+            test -s "$file" || { echo "::error::Missing or empty $file"; exit 1; }
+          done
+          test "$(stat -c %s boot.img)" = 100663296
+          unzip -tq AnyKernel.zip
+          unzip -tq SlotSwitcher-Flasher.apk
+          {
+            echo '# Changelog'
+            echo
+            cat kernel.md
+            echo
+            cat app.md
+            echo
+            echo '## SHA-256'
+            echo
+            sha256sum "${assets[@]}" | sed 's/^/    /'
+          } > notes.md
           gh release create "validity-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-            dist/boot.img dist/AnyKernel.zip \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Validity #$GITHUB_RUN_NUMBER - kebab - crDroid 13.2" \
-            --notes-file "$RUNNER_TEMP/notes.md"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Validity-nightly-BakaSU-NoMount-kebab
-          path: |
-            dist/boot.img
-            dist/AnyKernel.zip
-          if-no-files-found: error
+            "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Validity #$GITHUB_RUN_NUMBER • OnePlus 8T • Kernel + Slot Switcher" \
+            --notes-file notes.md
