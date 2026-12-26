@@ -98,8 +98,10 @@ void kgsl_pwrscale_wake(struct kgsl_device *device)
 
 	psc->time = ktime_get();
 
-	psc->next_governor_call = ktime_add_us(psc->time,
-			KGSL_GOVERNOR_CALL_INTERVAL);
+	/* Sample the first busy burst within a 120 Hz frame. Leave the
+	 * sustained sampling cadence and thermal limits unchanged.
+	 */
+	psc->next_governor_call = ktime_add_us(psc->time, 8000);
 
 	/* to call devfreq_resume_device() from a kernel thread */
 	queue_work(psc->devfreq_wq, &psc->devfreq_resume_ws);
@@ -193,7 +195,9 @@ void kgsl_pwrscale_update(struct kgsl_device *device)
 		queue_work(device->pwrscale.devfreq_wq,
 			&device->pwrscale.devfreq_notify_ws);
 
-	kgsl_pwrscale_midframe_timer_restart(device);
+	/* The timer worker only samples an active GPU. */
+	if (device->state == KGSL_STATE_ACTIVE)
+		kgsl_pwrscale_midframe_timer_restart(device);
 }
 EXPORT_SYMBOL(kgsl_pwrscale_update);
 
@@ -202,11 +206,7 @@ void kgsl_pwrscale_midframe_timer_restart(struct kgsl_device *device)
 	if (kgsl_midframe) {
 		WARN_ON(!mutex_is_locked(&device->mutex));
 
-		/* If the timer is already running, stop it */
-		if (hrtimer_active(&kgsl_midframe->timer))
-			hrtimer_cancel(
-				&kgsl_midframe->timer);
-
+		/* hrtimer_start requeues an already armed timer. */
 		hrtimer_start(&kgsl_midframe->timer,
 				ns_to_ktime(KGSL_GOVERNOR_CALL_INTERVAL
 					* NSEC_PER_USEC), HRTIMER_MODE_REL);

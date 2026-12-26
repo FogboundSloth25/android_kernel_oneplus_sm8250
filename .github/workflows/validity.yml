@@ -28,6 +28,7 @@ jobs:
     timeout-minutes: 180
     env:
       ARCH: arm64
+      KCFLAGS: "-mtune=cortex-a77 -gline-tables-only"
       LLVM: "1"
       LLVM_IAS: "1"
       CROSS_COMPILE: aarch64-linux-gnu-
@@ -64,15 +65,16 @@ jobs:
           clang --version
           make O=out vendor/kona-perf_defconfig
           make O=out vendor/oplus.config
-          for flag in KALLSYMS_ALL KSU KSU_MANUAL_HOOK KSU_MANUAL_HOOK_AUTO_SETUID_HOOK NOMOUNT WQ_POWER_EFFICIENT_DEFAULT; do
+          for flag in KALLSYMS_ALL KSU KSU_MANUAL_HOOK KSU_MANUAL_HOOK_AUTO_SETUID_HOOK NOMOUNT WQ_POWER_EFFICIENT_DEFAULT CPU_BOOST QCOM_KGSL SCHED_WALT CPU_FREQ_GOV_SCHEDUTIL CPU_IDLE ZRAM BALANCE_ANON_FILE_RECLAIM BLK_WBT BLK_WBT_MQ NET_SCH_FQ_CODEL DEFAULT_FQ_CODEL; do
             grep -Fx "CONFIG_$flag=y" out/.config || { echo "::error::$flag missing"; exit 1; }
           done
-          for flag in VIRTUALIZATION KVM KVM_ARM_HOST ARM64_VHE; do
+          for flag in VIDEO_ADV_DEBUG VIRTUALIZATION KVM KVM_ARM_HOST ARM64_VHE; do
             if grep -Eq "^CONFIG_$flag=y" out/.config; then
               echo "::error::$flag must be disabled"; exit 1
             fi
           done
           if grep -Eq '^CONFIG_KSU_(TRACEPOINT_HOOK|SUSFS|MANUAL_HOOK_AUTO_INITRC_HOOK|MANUAL_HOOK_AUTO_INPUT_HOOK|MULTI_MANAGER_SUPPORT)=y' out/.config; then exit 1; fi
+          grep -Fx 'CONFIG_DEFAULT_NET_SCH="fq_codel"' out/.config
           make -j"$(nproc)" O=out headers_install
           make -j"$(nproc)" O=out init/ security/selinux/ fs/nomount/
           make -j"$(nproc)" O=out drivers/kernelsu/
@@ -111,7 +113,11 @@ jobs:
         run: |
           set -euo pipefail
           cat > dist/kernel.md <<EOF
-          ## Validity $(cat out/include/config/kernel.release) • OnePlus 8T
+          ## Validity v2.0 • $(cat out/include/config/kernel.release) • OnePlus 8T
+          - Адаптивный отклик на касания, обновление частот по кластерам и учёт текущего окна WALT.
+          - Adreno быстрее получает первую оценку нагрузки после сна. Изменены таймеры и обработка касаний.
+          - Для синхронного zRAM отключено упреждающее чтение. Сокращена критическая секция при освобождении памяти.
+          - Включены WBT для блочных устройств с несколькими очередями и FQ-CoDel по умолчанию.
           - База boot.img — crDroid 13.2 от 23.12.2026, Android 17.
           - BakaSU $BAKASU_KERNEL_COMMIT и встроенный NoMount $NOMOUNT_VERSION.
           - AnyKernel.zip содержит то же ядро и сохраняет установленный ramdisk.
@@ -126,6 +132,59 @@ jobs:
           path: |
             dist/AnyKernel.zip
             dist/kernel.md
+
+  mglru_check:
+    name: MGLRU • isolated object checks (experimental)
+    if: github.ref == 'refs/heads/17.0' && inputs.mode != 'apk-only'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    continue-on-error: true
+    env:
+      ARCH: arm64
+      KCFLAGS: "-mtune=cortex-a77 -gline-tables-only"
+      LLVM: "1"
+      LLVM_IAS: "1"
+      CROSS_COMPILE: aarch64-linux-gnu-
+      CROSS_COMPILE_ARM32: arm-linux-gnueabi-
+      LOCALVERSION: ""
+      KBUILD_BUILD_USER: Validity
+      KBUILD_BUILD_HOST: kebab
+      BAKASU_KERNEL_COMMIT: 591cb52819a0c2fb5f4e3d1cf239eba5a201a842
+      NOMOUNT_VERSION: v2.4.0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          submodules: true
+          persist-credentials: false
+
+      - name: Install LLVM and build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang-19 llvm-19 lld-19 bc bison flex libssl-dev libelf-dev libncurses-dev rsync liblz4-tool python3 zip unzip cpio kmod binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gh
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          git -C BakaSU fetch --tags --force
+          if [[ $(git -C BakaSU rev-parse --is-shallow-repository) == true ]]; then
+            git -C BakaSU fetch --unshallow
+          fi
+          test "$(git -C BakaSU rev-parse HEAD)" = "$BAKASU_KERNEL_COMMIT"
+
+      - name: Check experimental MGLRU in this runner only
+        shell: bash
+        run: |
+          set -euo pipefail
+          git apply --check --whitespace=error .github/validity/mglru.patch
+          git apply .github/validity/mglru.patch
+          make O=out vendor/kona-perf_defconfig
+          make O=out vendor/oplus.config
+          scripts/config --file out/.config -e LRU_GEN -e LRU_GEN_ENABLED
+          make O=out olddefconfig
+          grep -Fx CONFIG_LRU_GEN_ENABLED=y out/.config
+          make -j"$(nproc)" O=out headers_install
+          make -j"$(nproc)" O=out fs/exec.o kernel/{exit,fork,sched/core}.o \
+            mm/{compaction,memcontrol,memory,mlock,mmzone,page_alloc,pagewalk,rmap,swap,vmscan,vmstat,workingset}.o
 
   base:
     name: crDroid • Restore or extract stock boot

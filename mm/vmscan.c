@@ -2356,6 +2356,7 @@ static void get_scan_count(struct lruvec *lruvec, struct mem_cgroup *memcg,
 {
 	int swappiness = mem_cgroup_swappiness(memcg);
 	struct zone_reclaim_stat *reclaim_stat = &lruvec->reclaim_stat;
+	struct zone_reclaim_stat snapshot;
 	u64 fraction[2];
 	u64 denominator = 0;	/* gcc */
 	struct pglist_data *pgdat = lruvec_pgdat(lruvec);
@@ -2488,17 +2489,20 @@ static void get_scan_count(struct lruvec *lruvec, struct mem_cgroup *memcg,
 		reclaim_stat->recent_rotated[1] /= 2;
 	}
 
+	/* Snapshot both LRUs together. The divisions don't need IRQs off. */
+	snapshot = *reclaim_stat;
+	spin_unlock_irq(&pgdat->lru_lock);
+
 	/*
 	 * The amount of pressure on anon vs file pages is inversely
 	 * proportional to the fraction of recently scanned pages on
 	 * each list that were recently referenced and in active use.
 	 */
-	ap = anon_prio * (reclaim_stat->recent_scanned[0] + 1);
-	ap /= reclaim_stat->recent_rotated[0] + 1;
+	ap = anon_prio * (snapshot.recent_scanned[0] + 1);
+	ap /= snapshot.recent_rotated[0] + 1;
 
-	fp = file_prio * (reclaim_stat->recent_scanned[1] + 1);
-	fp /= reclaim_stat->recent_rotated[1] + 1;
-	spin_unlock_irq(&pgdat->lru_lock);
+	fp = file_prio * (snapshot.recent_scanned[1] + 1);
+	fp /= snapshot.recent_rotated[1] + 1;
 
 	fraction[0] = ap;
 	fraction[1] = fp;
@@ -2524,6 +2528,8 @@ out:
 			/* Scan lists relative to size */
 			break;
 		case SCAN_FRACT:
+			if (!scan)
+				break;
 			/*
 			 * Scan types proportional to swappiness and
 			 * their relative recent reclaim efficiency.

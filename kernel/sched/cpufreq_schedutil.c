@@ -86,7 +86,6 @@ struct sugov_cpu {
 };
 
 static DEFINE_PER_CPU(struct sugov_cpu, sugov_cpu);
-static unsigned int stale_ns;
 static DEFINE_PER_CPU(struct sugov_tunables *, cached_tunables);
 
 /************************ Governor internals ***********************/
@@ -741,8 +740,13 @@ static unsigned int sugov_next_freq_shared(struct sugov_cpu *sg_cpu, u64 time)
 {
 	struct sugov_policy *sg_policy = sg_cpu->sg_policy;
 	struct cpufreq_policy *policy = sg_policy->policy;
-	u64 last_freq_update_time = sg_policy->last_freq_update_time;
 	unsigned long util = 0, max = 1;
+#ifdef CONFIG_SCHED_WALT
+	unsigned int window = READ_ONCE(sched_ravg_window);
+#else
+	unsigned int window = TICK_NSEC;
+#endif
+	u64 stale_ns = window + (window >> 3);
 	unsigned int j;
 
 	for_each_cpu(j, policy->cpus) {
@@ -750,17 +754,18 @@ static unsigned int sugov_next_freq_shared(struct sugov_cpu *sg_cpu, u64 time)
 		unsigned long j_util, j_max;
 		s64 delta_ns;
 
-		/*
-		 * If the CPU utilization was last updated before the previous
-		 * frequency update and the time elapsed between the last update
-		 * of the CPU utilization and the last frequency update is long
-		 * enough, don't take the CPU into account as it probably is
-		 * idle now (and clear iowait_boost for it).
+		/* WALT can resize its window after governor start. An idle
+		 * sibling's old vote must not keep the cluster at high frequency
+		 * just because the last frequency transition was also long ago.
 		 */
-		delta_ns = last_freq_update_time - j_sg_cpu->last_update;
-		if (delta_ns > stale_ns) {
-			sugov_iowait_reset(j_sg_cpu, last_freq_update_time,
-					   false);
+		delta_ns = time - j_sg_cpu->last_update;
+		if (!j_sg_cpu->max)
+			continue;
+		if (delta_ns > (s64)stale_ns &&
+		    (idle_cpu(j) ||
+		     (s64)(sg_policy->last_freq_update_time - j_sg_cpu->last_update) >
+		     (s64)stale_ns)) {
+			sugov_iowait_reset(j_sg_cpu, time, false);
 			continue;
 		}
 
@@ -1279,8 +1284,6 @@ static int sugov_init(struct cpufreq_policy *policy)
 
 	util = target_util(sg_policy, sg_policy->tunables->rtg_boost_freq);
 	sg_policy->rtg_boost_util = util;
-
-	stale_ns = sched_ravg_window + (sched_ravg_window >> 3);
 
 	sugov_tunables_restore(policy);
 

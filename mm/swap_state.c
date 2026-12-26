@@ -794,6 +794,16 @@ skip:
 struct page *swapin_readahead(swp_entry_t entry, gfp_t gfp_mask,
 				struct vm_fault *vmf)
 {
+	struct swap_info_struct *si = swp_swap_info(entry);
+
+	/* Random faults on synchronous in-memory swap do not benefit from
+	 * pipelining device IO. Avoid decompressing neighbours in the
+	 * faulting task. Keep normal readahead for async/writeback swap.
+	 */
+	if (READ_ONCE(si->flags) & SWP_SYNCHRONOUS_IO)
+		return read_swap_cache_async(entry, gfp_mask, vmf->vma,
+					     vmf->address, true);
+
 	return swap_use_vma_readahead() ?
 			swap_vma_readahead(entry, gfp_mask, vmf) :
 			swap_cluster_readahead(entry, gfp_mask, vmf);

@@ -452,8 +452,10 @@ static void adreno_input_event(struct input_handle *handle, unsigned int type,
 	struct kgsl_device *device = handle->handler->private;
 	struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
 
-	/* Only consider EV_ABS (touch) events */
-	if (type != EV_ABS)
+	/* Slot changes, pressure and finger lifts are not new touches. */
+	if (type != EV_ABS ||
+	    (code != ABS_MT_POSITION_X && code != ABS_MT_POSITION_Y &&
+	     !(code == ABS_MT_TRACKING_ID && value >= 0)))
 		return;
 
 	/*
@@ -481,7 +483,7 @@ static void adreno_input_event(struct input_handle *handle, unsigned int type,
 		mod_timer(&device->idle_timer,
 			jiffies + device->pwrctrl.interval_timeout);
 	} else if (device->state == KGSL_STATE_SLUMBER) {
-		schedule_work(&adreno_dev->input_work);
+		queue_work(system_highpri_wq, &adreno_dev->input_work);
 	}
 }
 
@@ -536,7 +538,7 @@ static void adreno_input_disconnect(struct input_handle *handle) {}
  */
 static const struct input_device_id adreno_input_ids[] = {
 	{
-		.flags = INPUT_DEVICE_ID_MATCH_EVBIT,
+		.flags = INPUT_DEVICE_ID_MATCH_EVBIT | INPUT_DEVICE_ID_MATCH_ABSBIT,
 		.evbit = { BIT_MASK(EV_ABS) },
 		/* assumption: MT_.._X & MT_.._Y are in the same long */
 		.absbit = { [BIT_WORD(ABS_MT_POSITION_X)] =
