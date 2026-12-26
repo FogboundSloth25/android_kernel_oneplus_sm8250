@@ -80,18 +80,33 @@ final class Images {
         return size;
     }
 
+    static String defaultSlot(String mode, String current) {
+        slot(current);
+        if ("flash".equals(mode)) return current;
+        return "a".equals(current) ? "b" : "a";
+    }
+
+    static String seal(File image, String part) throws Exception {
+        validate(image, part);
+        try (RandomAccessFile out = new RandomAccessFile(image, "rw")) {
+            out.setLength(capacity(part));
+            out.getFD().sync();
+        }
+        return digest(image);
+    }
+
     static String command(File dir, String mode, String part, String from, String to, String hash) {
         slot(from);
         slot(to);
         long bytes = capacity(part);
         String path = dir.getAbsolutePath();
-        if (!path.matches("/data/(user/[0-9]+|data)/com[.]validity[.]bootslotmirror/files"))
+        if (!path.matches("/data/(user/[0-9]+|data)/com[.]validity[.]slotswitcher/files"))
             throw new IllegalArgumentException("Неизвестный каталог приложения");
-        if (!mode.matches("probe|mirror|flash|switch") || !hash.matches("[a-f0-9]{64}|none"))
+        if (!mode.matches("probe|mirror|flash|check|switch") || !hash.matches("[a-f0-9]{64}|none"))
             throw new IllegalArgumentException("Неверная операция");
         if ((mode.equals("switch") || mode.equals("mirror")) && (from.equals(to) || !part.equals("boot")))
             throw new IllegalArgumentException("Неверный слот");
-        if (mode.equals("flash") && hash.equals("none")) throw new IllegalArgumentException("Нет SHA-256");
+        if ((mode.equals("flash") || mode.equals("check")) && hash.equals("none")) throw new IllegalArgumentException("Нет SHA-256");
         return "cd " + path + " || exit 1\nmode=" + mode + "\npart=" + part + "\nexpected=" + from
             + "\ndest=" + to + "\nbytes=" + bytes + "\nwant=" + hash + "\n";
     }

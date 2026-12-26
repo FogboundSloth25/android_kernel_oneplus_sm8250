@@ -4,11 +4,11 @@
     <application
         android:icon="@drawable/ic_launcher"
         android:allowBackup="false"
-        android:label="Slot Switcher"
+        android:label="Slot Switcher 2.1"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
         <activity
-            android:name=".MainActivity"
+            android:name="com.validity.bootslotmirror.MainActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|uiMode"
             android:exported="true">
             <intent-filter>
