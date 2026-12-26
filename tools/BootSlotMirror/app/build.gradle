@@ -10,14 +10,25 @@ android {
         applicationId 'com.validity.bootslotmirror'
         minSdk 29
         targetSdk 35
-        versionCode 1
-        versionName '1.0'
+        versionCode 2
+        versionName '2.0'
+    }
+
+    signingConfigs {
+        if (System.getenv('FLASHER_KEYSTORE')) {
+            production {
+                storeFile file(System.getenv('FLASHER_KEYSTORE'))
+                storePassword System.getenv('FLASHER_STORE_PASSWORD')
+                keyAlias System.getenv('FLASHER_KEY_ALIAS')
+                keyPassword System.getenv('FLASHER_KEY_PASSWORD')
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.debug
+            signingConfig = System.getenv('FLASHER_KEYSTORE') ? signingConfigs.production : signingConfigs.debug
         }
     }
 }

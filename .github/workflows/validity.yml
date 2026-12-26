@@ -101,13 +101,15 @@ jobs:
           unzip -p dist/AnyKernel.zip Image | cmp - out/arch/arm64/boot/Image
           unzip -p dist/AnyKernel.zip anykernel.sh | cmp - .github/validity/anykernel.sh
 
-      - name: Publish prerelease
+      - name: Publish release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/notes.md" <<EOF
+          ## Changelog
+
           Validity $(cat out/include/config/kernel.release) for OnePlus 8T (kebab)
           - Boot image based on crDroid 13.2 (2026-12-23), Android 17.
           - BakaSU $BAKASU_KERNEL_COMMIT and built-in NoMount $NOMOUNT_VERSION.
@@ -117,9 +119,9 @@ jobs:
           SHA-256
           $(cd dist && sha256sum boot.img AnyKernel.zip | sed 's/^/    /')
           EOF
-          gh release create "nightly-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+          gh release create "validity-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             dist/boot.img dist/AnyKernel.zip \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Validity #$GITHUB_RUN_NUMBER - kebab - crDroid 13.2" \
             --notes-file "$RUNNER_TEMP/notes.md"
 

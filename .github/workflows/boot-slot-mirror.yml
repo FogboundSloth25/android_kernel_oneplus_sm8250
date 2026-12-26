@@ -1,20 +1,22 @@
-name: Boot Slot Mirror APK
+name: Slot Switcher • Flasher
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
-    name: Build Boot Slot Mirror
+    name: Build and release Slot Switcher
+    if: github.ref == 'refs/heads/17.0'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout branch 17.0
         uses: actions/checkout@v4
         with:
-          ref: '17.0'
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -35,21 +37,53 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build signed APK
+      - name: Build and verify signed APK
         working-directory: tools/BootSlotMirror
-        run: gradle --no-daemon :app:assembleRelease
-
-      - name: Prepare workflow artifact
+        env:
+          SIGNING_KEY: ${{ secrets.FLASHER_KEYSTORE_BASE64 }}
+          FLASHER_STORE_PASSWORD: ${{ secrets.FLASHER_STORE_PASSWORD }}
+          FLASHER_KEY_ALIAS: ${{ secrets.FLASHER_KEY_ALIAS }}
+          FLASHER_KEY_PASSWORD: ${{ secrets.FLASHER_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          mkdir -p dist/boot-slot-mirror
-          cp tools/BootSlotMirror/app/build/outputs/apk/release/app-release.apk \
-            "dist/boot-slot-mirror/BootSlotMirror-${GITHUB_SHA::12}.apk"
-          sha256sum dist/boot-slot-mirror/*.apk | tee dist/boot-slot-mirror/SHA256SUMS
+          if [[ -n "$SIGNING_KEY" ]]; then
+            umask 077
+            export FLASHER_KEYSTORE="$RUNNER_TEMP/flasher.jks"
+            trap 'rm -f "$FLASHER_KEYSTORE"' EXIT
+            printf '%s' "$SIGNING_KEY" | base64 --decode > "$FLASHER_KEYSTORE"
+            echo "SIGN_TYPE=Настроенный ключ релиза" >> "$GITHUB_ENV"
+          else
+            echo "SIGN_TYPE=Временный debug-ключ CI. Для обновления может понадобиться удаление приложения вместе с резервными копиями." >> "$GITHUB_ENV"
+          fi
+          unset SIGNING_KEY
+          gradle --no-daemon :app:assembleRelease
+          apk="$GITHUB_WORKSPACE/SlotSwitcher-Flasher.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: BootSlotMirror-${{ github.sha }}
-          path: dist/boot-slot-mirror
-          if-no-files-found: error
+      - name: Publish Slot Switcher release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          ## Изменения в Slot Switcher 2.0
+          - Flasher для OnePlus 8T (kebab), Android 17. Требуется root.
+          - Образы boot, recovery и dtbo для слотов A и B. Без ZIP и sparse.
+          - Проверка заголовка, резервная копия и обратное чтение с SHA-256.
+          - Выбор следующего слота через bootctl и перенос boot после OTA.
+          - Обновлённый интерфейс и журнал операций.
+
+          Хранится одна копия на раздел и слот в данных приложения. Удаление приложения удалит копии.
+          Проверяйте совместимость с прошивкой. Запись разделов может нарушить загрузку.
+
+          Подпись • $SIGN_TYPE
+
+          SHA-256
+
+              $(sha256sum SlotSwitcher-Flasher.apk)
+          EOF
+          gh release create "flasher-2.0-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            SlotSwitcher-Flasher.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Slot Switcher 2.0 • Flasher #$GITHUB_RUN_NUMBER" \
+            --notes-file "$RUNNER_TEMP/notes.md"
