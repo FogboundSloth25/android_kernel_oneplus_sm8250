@@ -2,6 +2,20 @@ name: Validity Kernel + Slot Switcher • OnePlus 8T
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'full — всё, apk-only — только APK, kernel-only — только ядро'
+        required: true
+        type: choice
+        default: full
+        options:
+          - full
+          - apk-only
+          - kernel-only
+
+concurrency:
+  group: validity-release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -9,7 +23,7 @@ permissions:
 jobs:
   kebab:
     name: Kernel • AnyKernel.zip
-    if: github.ref == 'refs/heads/17.0'
+    if: github.ref == 'refs/heads/17.0' && inputs.mode != 'apk-only'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
@@ -115,7 +129,7 @@ jobs:
 
   base:
     name: crDroid • Restore or extract stock boot
-    if: github.ref == 'refs/heads/17.0'
+    if: github.ref == 'refs/heads/17.0' && inputs.mode != 'apk-only'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -196,7 +210,7 @@ jobs:
 
   flasher:
     name: APK • Slot Switcher Flasher
-    if: github.ref == 'refs/heads/17.0'
+    if: github.ref == 'refs/heads/17.0' && inputs.mode != 'kernel-only'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout branch 17.0
@@ -278,23 +292,75 @@ jobs:
 
   release:
     name: Publish combined GitHub Release
-    needs: [kebab, flasher, repack]
+    needs: [kebab, base, flasher, repack]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/17.0' &&
+          (inputs.mode == 'kernel-only' || needs.flasher.result == 'success') &&
+          (inputs.mode == 'apk-only' || (needs.kebab.result == 'success' &&
+           needs.base.result == 'success' && needs.repack.result == 'success')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
+        if: inputs.mode != 'apk-only'
         with:
           name: validity-kernel
           path: dist
       - uses: actions/download-artifact@v4
+        if: inputs.mode != 'kernel-only'
         with:
           name: validity-flasher
           path: dist
       - uses: actions/download-artifact@v4
+        if: inputs.mode != 'apk-only'
         with:
           name: validity-boot
           path: dist
+      - name: Fetch and verify unchanged assets from latest stable release
+        if: inputs.mode != 'full'
+        shell: bash
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > previous.json
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re, subprocess
+          path = pathlib.Path
+          release = json.loads(path("previous.json").read_text())
+          if release["draft"] or release["prerelease"]:
+              raise SystemExit("Expected a stable release")
+          assets = release["assets"]
+          def copy_asset(pattern, dest):
+              matches = [a for a in assets if re.fullmatch(pattern, a["name"])]
+              if len(matches) != 1:
+                  raise SystemExit("Missing or ambiguous asset: " + dest)
+              a = matches[0]
+              api = "repos/{}/releases/assets/{}".format(os.environ["GITHUB_REPOSITORY"], int(a["id"]))
+              with open(dest, "xb") as out:
+                  subprocess.run(["gh", "api", "-H", "Accept: application/octet-stream", api], stdout=out, check=True)
+              with open(dest, "rb") as f:
+                  digest = hashlib.file_digest(f, "sha256").hexdigest()
+              if path(dest).stat().st_size != a["size"] or a.get("digest") != "sha256:" + digest:
+                  raise SystemExit("Release digest mismatch: " + dest)
+              print("Verified", a["name"], digest)
+          notes = (release.get("body") or "").replace("\r", "")
+          kernel, sep, app = notes.partition("## Изменения в Slot Switcher")
+          if not sep or "## Validity " not in kernel:
+              raise SystemExit("Unknown changelog format. Select full mode.")
+          if os.environ["MODE"] == "apk-only":
+              copy_asset(r"boot\.img", "boot.img")
+              copy_asset(r"AnyKernel\.zip", "AnyKernel.zip")
+              kernel = kernel[kernel.index("## Validity "):].split("Файлы ядра перенесены")[0].strip()
+              path("kernel.md").write_text(kernel + "\n\nФайлы ядра перенесены без изменений из [предыдущего релиза](" + release["html_url"] + ").\n")
+          else:
+              copy_asset(r"SlotSwitcher[-.a-zA-Z0-9_]*\.apk", "SlotSwitcher-Flasher.apk")
+              app = (sep + app.split("## SHA-256")[0]).split("APK перенесён без изменений")[0].strip()
+              path("app.md").write_text(app + "\n\nAPK перенесён без изменений из [предыдущего релиза](" + release["html_url"] + ").\n")
+          PY
       - name: Verify files and publish release
         shell: bash
         working-directory: dist
