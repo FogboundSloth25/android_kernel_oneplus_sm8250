@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   kebab:
-    name: Kernel • boot.img + AnyKernel.zip
+    name: Kernel • AnyKernel.zip
     if: github.ref == 'refs/heads/17.0'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
@@ -43,9 +43,6 @@ jobs:
           fi
           test "$(git -C BakaSU rev-parse HEAD)" = "$BAKASU_KERNEL_COMMIT"
 
-      - name: Extract matching crDroid boot image
-        run: bash .github/validity/base.sh
-
       - name: Configure and compile
         shell: bash
         run: |
@@ -71,15 +68,6 @@ jobs:
           test -s out/fs/nomount/built-in.a
           test -s out/drivers/kernelsu/built-in.a
 
-      - name: Repack Android boot v2 and verify
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          python3 .github/validity/repack.py base/boot.img out/arch/arm64/boot/Image dist/boot.img
-          python3 base/avbtool.py add_hash_footer --image dist/boot.img --partition_name boot --partition_size 100663296 --algorithm NONE --hash_algorithm sha256
-          python3 base/avbtool.py verify_image --image dist/boot.img
-
       - name: Fetch pinned AnyKernel3
         uses: actions/checkout@v4
         with:
@@ -93,6 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C ak3 rev-parse HEAD)" = "41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1"
+          mkdir -p dist
           cp .github/validity/anykernel.sh ak3/anykernel.sh
           cp out/arch/arm64/boot/Image ak3/Image
           bash -n ak3/anykernel.sh
@@ -121,9 +110,89 @@ jobs:
           overwrite: true
           if-no-files-found: error
           path: |
-            dist/boot.img
             dist/AnyKernel.zip
             dist/kernel.md
+
+  base:
+    name: crDroid • Restore or extract stock boot
+    if: github.ref == 'refs/heads/17.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: /.github/validity/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: stock
+        with:
+          path: |
+            base/boot.img
+            base/boot.sha256
+            base/avbtool.py
+          key: kebab-stock-v1-${{ hashFiles('.github/validity/base.sh') }}
+      - name: Prepare verified boot image
+        run: |
+          if ! command -v aria2c >/dev/null && [[ ! -s base/boot.img ]]; then
+            sudo apt-get update -qq && sudo apt-get install -y aria2 || echo "Using curl fallback"
+          fi
+          bash .github/validity/base.sh
+      - uses: actions/cache/save@v4
+        if: steps.stock.outputs.cache-hit != 'true'
+        with:
+          key: ${{ steps.stock.outputs.cache-primary-key }}
+          path: |
+            base/boot.img
+            base/boot.sha256
+            base/avbtool.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: validity-stock
+          overwrite: true
+          if-no-files-found: error
+          path: |
+            base/boot.img
+            base/boot.sha256
+            base/avbtool.py
+
+  repack:
+    name: Repack and verify boot.img
+    needs: [kebab, base]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: /.github/validity/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: validity-stock
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          name: validity-kernel
+          path: kernel
+      - name: Repack Android boot v2 and verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd base && sha256sum -c boot.sha256)
+          mkdir -p dist
+          unzip -p kernel/AnyKernel.zip Image > Image
+          python3 .github/validity/repack.py base/boot.img Image dist/boot.img
+          python3 base/avbtool.py add_hash_footer --image dist/boot.img --partition_name boot --partition_size 100663296 --algorithm NONE --hash_algorithm sha256
+          python3 base/avbtool.py verify_image --image dist/boot.img
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: validity-boot
+          overwrite: true
+          if-no-files-found: error
+          path: dist/boot.img
 
   flasher:
     name: APK • Slot Switcher Flasher
@@ -207,7 +276,7 @@ jobs:
 
   release:
     name: Publish combined GitHub Release
-    needs: [kebab, flasher]
+    needs: [kebab, flasher, repack]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -219,6 +288,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: validity-flasher
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: validity-boot
           path: dist
       - name: Verify files and publish release
         shell: bash
