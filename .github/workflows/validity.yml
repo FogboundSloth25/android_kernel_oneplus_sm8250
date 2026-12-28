@@ -36,7 +36,7 @@ jobs:
       LOCALVERSION: ""
       KBUILD_BUILD_USER: Validity
       KBUILD_BUILD_HOST: kebab
-      BAKASU_KERNEL_COMMIT: 591cb52819a0c2fb5f4e3d1cf239eba5a201a842
+      BAKASU_KERNEL_COMMIT: 177b01445693d697d8d0bfb03b9a07debbdd9053
       NOMOUNT_VERSION: v2.4.0
     steps:
       - uses: actions/checkout@v4
@@ -113,11 +113,9 @@ jobs:
         run: |
           set -euo pipefail
           cat > dist/kernel.md <<EOF
-          ## Validity v2.0 • $(cat out/include/config/kernel.release) • OnePlus 8T
-          - Адаптивный отклик на касания, обновление частот по кластерам и учёт текущего окна WALT.
-          - Adreno быстрее получает первую оценку нагрузки после сна. Изменены таймеры и обработка касаний.
-          - Для синхронного zRAM отключено упреждающее чтение. Сокращена критическая секция при освобождении памяти.
-          - Включены WBT для блочных устройств с несколькими очередями и FQ-CoDel по умолчанию.
+          ## Validity v2.0.1 • $(cat out/include/config/kernel.release) • OnePlus 8T
+          - Обновлён подмодуль BakaSU до 35354. В этой ревизии изменены только темы менеджера для Android ниже 10. Код драйвера прежний.
+          - Сохранены настройки производительности Validity v2.0.
           - База boot.img — crDroid 13.2 от 23.12.2026, Android 17.
           - BakaSU $BAKASU_KERNEL_COMMIT и встроенный NoMount $NOMOUNT_VERSION.
           - AnyKernel.zip содержит то же ядро и сохраняет установленный ramdisk.
@@ -149,7 +147,7 @@ jobs:
       LOCALVERSION: ""
       KBUILD_BUILD_USER: Validity
       KBUILD_BUILD_HOST: kebab
-      BAKASU_KERNEL_COMMIT: 591cb52819a0c2fb5f4e3d1cf239eba5a201a842
+      BAKASU_KERNEL_COMMIT: 177b01445693d697d8d0bfb03b9a07debbdd9053
       NOMOUNT_VERSION: v2.4.0
     steps:
       - uses: actions/checkout@v4
