@@ -24,7 +24,7 @@ jobs:
   kebab:
     name: Kernel • AnyKernel.zip
     if: github.ref == 'refs/heads/17.0' && inputs.mode != 'apk-only'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     env:
       ARCH: arm64
@@ -49,9 +49,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(uname -m)" = aarch64
           sudo apt-get update
-          sudo apt-get install -y clang-19 llvm-19 lld-19 bc bison flex libssl-dev libelf-dev libncurses-dev rsync liblz4-tool python3 zip unzip cpio kmod binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gh
-          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          sudo apt-get install -y clang-18 llvm-18 lld-18 bc bison flex libssl-dev libelf-dev libncurses-dev rsync liblz4-tool python3 zip unzip cpio kmod binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gh
+          for tool in clang ld.lld llvm-ar llvm-objcopy llvm-nm; do
+            test -x "/usr/lib/llvm-18/bin/$tool"
+          done
+          command -v aarch64-linux-gnu-elfedit arm-linux-gnueabi-elfedit
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
           git -C BakaSU fetch --tags --force
           if [[ $(git -C BakaSU rev-parse --is-shallow-repository) == true ]]; then
             git -C BakaSU fetch --unshallow
@@ -63,6 +68,7 @@ jobs:
         run: |
           set -euo pipefail
           clang --version
+          started=$SECONDS
           make O=out vendor/kona-perf_defconfig
           make O=out vendor/oplus.config
           for flag in KALLSYMS_ALL KSU KSU_MANUAL_HOOK KSU_MANUAL_HOOK_AUTO_SETUID_HOOK NOMOUNT WQ_POWER_EFFICIENT_DEFAULT CPU_BOOST QCOM_KGSL SCHED_WALT CPU_FREQ_GOV_SCHEDUTIL CPU_IDLE ZRAM BALANCE_ANON_FILE_RECLAIM BLK_WBT BLK_WBT_MQ NET_SCH_FQ_CODEL DEFAULT_FQ_CODEL; do
@@ -80,6 +86,8 @@ jobs:
           make -j"$(nproc)" O=out drivers/kernelsu/
           make -j"$(nproc)" O=out Image
           test -s out/arch/arm64/boot/Image
+          printf 'Kernel config + build: %ss on %s (%s CPUs), %s\n' \
+            "$((SECONDS - started))" "$(uname -m)" "$(nproc)" "$(clang --version | head -n1)" >> "$GITHUB_STEP_SUMMARY"
           grep -F -- '-Validity' out/include/config/kernel.release
           test -s out/fs/nomount/built-in.a
           test -s out/drivers/kernelsu/built-in.a
@@ -134,7 +142,7 @@ jobs:
   mglru_check:
     name: MGLRU • isolated object checks (experimental)
     if: github.ref == 'refs/heads/17.0' && inputs.mode != 'apk-only'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     continue-on-error: true
     env:
@@ -160,9 +168,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(uname -m)" = aarch64
           sudo apt-get update
-          sudo apt-get install -y clang-19 llvm-19 lld-19 bc bison flex libssl-dev libelf-dev libncurses-dev rsync liblz4-tool python3 zip unzip cpio kmod binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gh
-          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          sudo apt-get install -y clang-18 llvm-18 lld-18 bc bison flex libssl-dev libelf-dev libncurses-dev rsync liblz4-tool python3 zip unzip cpio kmod binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gh
+          for tool in clang ld.lld llvm-ar llvm-objcopy llvm-nm; do
+            test -x "/usr/lib/llvm-18/bin/$tool"
+          done
+          command -v aarch64-linux-gnu-elfedit arm-linux-gnueabi-elfedit
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
           git -C BakaSU fetch --tags --force
           if [[ $(git -C BakaSU rev-parse --is-shallow-repository) == true ]]; then
             git -C BakaSU fetch --unshallow
