@@ -37,7 +37,7 @@ jobs:
       KBUILD_BUILD_USER: Validity
       KBUILD_BUILD_HOST: kebab
       BAKASU_KERNEL_COMMIT: fb554f32da6171611ef8f99350a593e752d17979
-      NOMOUNT_VERSION: v2.4.0
+      NOMOUNT_VERSION: v2.4.1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -121,8 +121,9 @@ jobs:
         run: |
           set -euo pipefail
           cat > dist/kernel.md <<EOF
-          ## Validity v2.0.2 • $(cat out/include/config/kernel.release) • OnePlus 8T
-          - BakaSU 35354 → 35366. В драйвере восстановлена блокировка при открытии файла состояния SELinux.
+          ## Validity v2.0.3 • $(cat out/include/config/kernel.release) • OnePlus 8T
+          - NoMount v2.4.0 → v2.4.1. Исправлены чтение каталогов и обновление размера файлов. Протокол остаётся v24.
+          - Автор NoMount рекомендует обновить и пользовательский модуль до v2.4.1.
           - Сохранены настройки производительности Validity v2.0.
           - База boot.img — crDroid 13.2 от 23.12.2026, Android 17.
           - BakaSU $BAKASU_KERNEL_COMMIT и встроенный NoMount $NOMOUNT_VERSION.
@@ -156,7 +157,7 @@ jobs:
       KBUILD_BUILD_USER: Validity
       KBUILD_BUILD_HOST: kebab
       BAKASU_KERNEL_COMMIT: fb554f32da6171611ef8f99350a593e752d17979
-      NOMOUNT_VERSION: v2.4.0
+      NOMOUNT_VERSION: v2.4.1
     steps:
       - uses: actions/checkout@v4
         with:
