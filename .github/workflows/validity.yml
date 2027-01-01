@@ -24,7 +24,7 @@ jobs:
   kebab:
     name: Kernel • AnyKernel.zip
     if: github.ref == 'refs/heads/17.0' && inputs.mode != 'apk-only'
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 180
     env:
       ARCH: arm64
@@ -36,7 +36,7 @@ jobs:
       LOCALVERSION: ""
       KBUILD_BUILD_USER: Validity
       KBUILD_BUILD_HOST: kebab
-      BAKASU_KERNEL_COMMIT: 177b01445693d697d8d0bfb03b9a07debbdd9053
+      BAKASU_KERNEL_COMMIT: fb554f32da6171611ef8f99350a593e752d17979
       NOMOUNT_VERSION: v2.4.0
     steps:
       - uses: actions/checkout@v4
@@ -51,7 +51,7 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = aarch64
           sudo apt-get update
-          sudo apt-get install -y clang-18 llvm-18 lld-18 bc bison flex libssl-dev libelf-dev libncurses-dev rsync liblz4-tool python3 zip unzip cpio kmod binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gh
+          sudo apt-get install -y clang-18 llvm-18 lld-18 bc bison flex libssl-dev libelf-dev libncurses-dev rsync lz4 python3 zip unzip cpio kmod binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gh
           for tool in clang ld.lld llvm-ar llvm-objcopy llvm-nm; do
             test -x "/usr/lib/llvm-18/bin/$tool"
           done
@@ -121,8 +121,8 @@ jobs:
         run: |
           set -euo pipefail
           cat > dist/kernel.md <<EOF
-          ## Validity v2.0.1 • $(cat out/include/config/kernel.release) • OnePlus 8T
-          - Обновлён подмодуль BakaSU до 35354. В этой ревизии изменены только темы менеджера для Android ниже 10. Код драйвера прежний.
+          ## Validity v2.0.2 • $(cat out/include/config/kernel.release) • OnePlus 8T
+          - BakaSU 35354 → 35366. В драйвере восстановлена блокировка при открытии файла состояния SELinux.
           - Сохранены настройки производительности Validity v2.0.
           - База boot.img — crDroid 13.2 от 23.12.2026, Android 17.
           - BakaSU $BAKASU_KERNEL_COMMIT и встроенный NoMount $NOMOUNT_VERSION.
@@ -142,7 +142,7 @@ jobs:
   mglru_check:
     name: MGLRU • isolated object checks (experimental)
     if: github.ref == 'refs/heads/17.0' && inputs.mode != 'apk-only'
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 20
     continue-on-error: true
     env:
@@ -155,7 +155,7 @@ jobs:
       LOCALVERSION: ""
       KBUILD_BUILD_USER: Validity
       KBUILD_BUILD_HOST: kebab
-      BAKASU_KERNEL_COMMIT: 177b01445693d697d8d0bfb03b9a07debbdd9053
+      BAKASU_KERNEL_COMMIT: fb554f32da6171611ef8f99350a593e752d17979
       NOMOUNT_VERSION: v2.4.0
     steps:
       - uses: actions/checkout@v4
@@ -170,7 +170,7 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = aarch64
           sudo apt-get update
-          sudo apt-get install -y clang-18 llvm-18 lld-18 bc bison flex libssl-dev libelf-dev libncurses-dev rsync liblz4-tool python3 zip unzip cpio kmod binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gh
+          sudo apt-get install -y clang-18 llvm-18 lld-18 bc bison flex libssl-dev libelf-dev libncurses-dev rsync lz4 python3 zip unzip cpio kmod binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gh
           for tool in clang ld.lld llvm-ar llvm-objcopy llvm-nm; do
             test -x "/usr/lib/llvm-18/bin/$tool"
           done
